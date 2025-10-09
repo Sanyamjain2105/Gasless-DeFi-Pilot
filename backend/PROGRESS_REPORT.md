@@ -77,12 +77,6 @@ GET  /api/data/wallet-analysis/:address
 GET  /api/data/wallet-activity/:address
 ```
 
-### 🔑 API Keys Configured
-- ✅ Gemini API: `AIzaSyCyj-tymViqET_suTNfBzxMx90_1hoWEVU`
-- ✅ CoinGecko Demo API: `CG-dcW3CcHRvMzVRwM95Y8UXi5g` (30 calls/min)
-- ✅ Nansen API: `PeCCvbYbuRfDgSrZ6ky4Z1pKG81j2NlI` (100 credits/month)
-- ✅ Private Key: 2 AVAX on Fuji testnet
-- ✅ USE_EOA: `true` (required for 0xGasless on testnet)
 
 ### 🧪 Test Results
 ```bash
