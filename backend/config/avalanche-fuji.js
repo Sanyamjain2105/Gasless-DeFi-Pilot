@@ -25,7 +25,7 @@ module.exports = {
     
     // Liquidity Book (V2.1) - Latest DEX
     LB_ROUTER: '0xb4315e873dBcf96Ffd0acd8EA43f689D8c20fB30',
-    LB_FACTORY: '0x8e42f2F4101563bF679975178e883EC7',
+    LB_FACTORY: '0x8e42f2F4101563bF679975178e883EC7FF5e5a3d',
   },
 
   // Common Fuji Testnet Tokens
