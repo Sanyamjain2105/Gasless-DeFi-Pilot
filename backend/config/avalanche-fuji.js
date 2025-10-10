@@ -31,17 +31,18 @@ module.exports = {
   // Common Fuji Testnet Tokens
   TOKENS: {
     // Native token wrapper
-    WAVAX: '0xd00ae08403B9bbb9124bB305C09058E32C39A48c', // Official WAVAX on Fuji
+    WAVAX: '0x8d3d33232bfcb7B901846AE7B8E84aE282ee2882', // Aave V3 Fuji WAVAX
     
-    // Stablecoins on Fuji (these might need deployment or use faucet)
-    USDC: '0x5425890298aed601595a70AB815c96711a31Bc65', // Aave Fuji USDC
-    USDT: '0x', // To be verified
-    DAI: '0x', // To be verified
+    // Stablecoins on Fuji - Aave V3 Reserve Tokens
+    USDC: '0x6a17716Ce178e84835cfA73AbdB71cb455032456', // Aave V3 Fuji USDC
+    USDT: '0x0343A9099f42868C1E8Ae9e501Abc043FD5fD816', // Aave V3 Fuji USDT
+    DAI: '0xE8BA4db946a310A1Aca92571A53D3bdE834B5409', // Aave V3 Fuji DAI
     
     // Other test tokens
-    LINK: '0x0b9d5D9136855f6FEc3c0993feE6E9CE8a297846',
-    WBTC: '0x', // To be verified
-    WETH: '0x', // To be verified
+    LINK: '0x1410420D603293cc0Eec6eC0234a5c4b4061f4B1', // Aave V3 Fuji LINK
+    WBTC: '0x9BDf15A56a03A542eA588137233013aBC5A4B98a', // Aave V3 Fuji WBTC
+    WETH: '0x4288C8fa6A7Dd3fD62cc8306883df6E68e0627A0', // Aave V3 Fuji WETH
+    AAVE: '0x6B07B2dD6879E56f522C79531cAa2A9306304F05', // Aave V3 Fuji AAVE
   },
 
   // Chainlink Price Feeds on Fuji

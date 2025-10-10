@@ -26,10 +26,12 @@ app.get('/health', (req, res) => {
 const dataRoutes = require('./api/routes/dataRoutes');
 const aiRoutes = require('./api/routes/aiRoutes');
 const executionRoutes = require('./api/routes/executionRoutes');
+const agentRoutes = require('./api/routes/agentRoutes');
 
 app.use('/api/data', dataRoutes);
 app.use('/api/ai', aiRoutes);
 app.use('/api/execute', executionRoutes);
+app.use('/api/agent', agentRoutes);
 
 // Test route
 app.get('/api/test', (req, res) => {

@@ -278,6 +278,11 @@ class TraderJoeAdapter {
     const tokens = fujiConfig.TOKENS;
     const upperSymbol = symbol.toUpperCase();
     
+    // Handle native AVAX (convert to WAVAX for swaps)
+    if (upperSymbol === 'AVAX') {
+      return tokens.WAVAX;
+    }
+    
     if (tokens[upperSymbol]) {
       return tokens[upperSymbol];
     }

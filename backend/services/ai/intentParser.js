@@ -36,9 +36,12 @@ class IntentParser {
     try {
       const prompt = this.buildIntentParsingPrompt(userInput, userAddress);
       
+      console.log(`📝 Sending prompt to Gemini (length: ${prompt.length} chars)...`);
       const result = await this.model.generateContent(prompt);
       const response = await result.response;
       const text = response.text();
+      
+      console.log(`✅ Received response from Gemini (length: ${text.length} chars)`);
       
       // Extract JSON from response
       const intent = this.extractJSON(text);
@@ -53,7 +56,11 @@ class IntentParser {
         confidence: intent.confidence || 0.8
       };
     } catch (error) {
-      console.error('❌ Error parsing intent:', error);
+      console.error('❌ Error parsing intent:', error.message);
+      console.error('   Full error:', error);
+      if (error.response) {
+        console.error('   Response:', error.response);
+      }
       return {
         success: false,
         error: error.message,

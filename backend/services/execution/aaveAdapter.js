@@ -61,9 +61,18 @@ class AaveAdapter {
     await this.initialize();
 
     const tokenContract = new ethers.Contract(tokenAddress, ERC20_ABI, this.provider);
+    
+    // Get token decimals
+    const decimalsContract = new ethers.Contract(
+      tokenAddress,
+      ['function decimals() view returns (uint8)'],
+      this.provider
+    );
+    const decimals = await decimalsContract.decimals();
+    
     const data = tokenContract.interface.encodeFunctionData('approve', [
       this.poolAddress,
-      ethers.parseUnits(amount, 18) // Assuming 18 decimals, adjust if needed
+      ethers.parseUnits(amount, decimals)
     ]);
 
     return {
@@ -242,6 +251,11 @@ class AaveAdapter {
   getTokenAddress(symbol) {
     const tokens = fujiConfig.TOKENS;
     const upperSymbol = symbol.toUpperCase();
+    
+    // Handle native AVAX (convert to WAVAX for Aave)
+    if (upperSymbol === 'AVAX') {
+      return tokens.WAVAX;
+    }
     
     if (tokens[upperSymbol]) {
       return tokens[upperSymbol];
