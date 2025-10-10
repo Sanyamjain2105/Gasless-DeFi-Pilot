@@ -25,9 +25,11 @@ app.get('/health', (req, res) => {
 // API Routes
 const dataRoutes = require('./api/routes/dataRoutes');
 const aiRoutes = require('./api/routes/aiRoutes');
+const executionRoutes = require('./api/routes/executionRoutes');
 
 app.use('/api/data', dataRoutes);
 app.use('/api/ai', aiRoutes);
+app.use('/api/execute', executionRoutes);
 
 // Test route
 app.get('/api/test', (req, res) => {
