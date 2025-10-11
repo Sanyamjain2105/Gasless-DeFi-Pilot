@@ -1,6 +1,6 @@
 /**
- * Trader Joe DEX Adapter
- * Encodes contract calls for Trader Joe V2 Router
+ * Trader Joe DEX Adapter - V2 Liquidity Book Support
+ * Encodes contract calls for Trader Joe V2.1 LBRouter
  */
 
 const { ethers } = require('ethers');
@@ -11,11 +11,13 @@ const ERC20_ABI = [
   'function approve(address spender, uint256 amount) external returns (bool)'
 ];
 
-// Minimal ABI for Trader Joe Router V2
-const ROUTER_ABI = [
-  'function swapExactTokensForTokens(uint amountIn, uint amountOutMin, address[] calldata path, address to, uint deadline) external returns (uint[] memory amounts)',
-  'function swapExactAVAXForTokens(uint amountOutMin, address[] calldata path, address to, uint deadline) external payable returns (uint[] memory amounts)',
-  'function swapExactTokensForAVAX(uint amountIn, uint amountOutMin, address[] calldata path, address to, uint deadline) external returns (uint[] memory amounts)',
+// Trader Joe V2 Liquidity Book Router ABI
+const LB_ROUTER_ABI = [
+  // V2 swap functions use Path struct with bin steps
+  'function swapExactTokensForTokens(uint256 amountIn, uint256 amountOutMin, tuple(uint256[] pairBinSteps, address[] tokenPath) path, address to, uint256 deadline) external returns (uint256 amountOut)',
+  'function swapExactTokensForAVAX(uint256 amountIn, uint256 amountOutMinAVAX, tuple(uint256[] pairBinSteps, address[] tokenPath) path, address to, uint256 deadline) external returns (uint256 amountOut)',
+  'function swapExactAVAXForTokens(uint256 amountOutMin, tuple(uint256[] pairBinSteps, address[] tokenPath) path, address to, uint256 deadline) external payable returns (uint256 amountOut)',
+  // Legacy V1 functions (fallback if available)
   'function getAmountsOut(uint amountIn, address[] memory path) public view returns (uint[] memory amounts)'
 ];
 
@@ -25,12 +27,37 @@ class TraderJoeAdapter {
     this.routerAddress = fujiConfig.TRADER_JOE.ROUTER_V2;
     this.routerContract = new ethers.Contract(
       this.routerAddress,
-      ROUTER_ABI,
+      LB_ROUTER_ABI,
       this.provider
     );
     
-    console.log('✅ Trader Joe Adapter initialized');
-    console.log('  Router:', this.routerAddress);
+    // Default bin steps (fee tiers) for Liquidity Book
+    // Try these in order: 20bps (standard), 15bps (common), 1bps (stablecoins)
+    this.defaultBinSteps = [20, 15, 1];
+    
+    console.log('✅ Trader Joe V2 Liquidity Book Adapter initialized');
+    console.log('  LBRouter:', this.routerAddress);
+    console.log('  Default bin steps:', this.defaultBinSteps);
+  }
+
+  /**
+   * Determine best bin step (fee tier) for a token pair
+   * @param {string} tokenInSymbol - Input token symbol
+   * @param {string} tokenOutSymbol - Output token symbol
+   * @returns {number} Bin step (fee tier in basis points)
+   */
+  getBinStepForPair(tokenInSymbol, tokenOutSymbol) {
+    // Stablecoin pairs use 1bps (0.01%)
+    const stablecoins = ['USDC', 'USDT', 'DAI', 'USDC_AAVE', 'USDT_AAVE', 'DAI_AAVE'];
+    const isStablePair = stablecoins.includes(tokenInSymbol) && stablecoins.includes(tokenOutSymbol);
+    
+    if (isStablePair) return 1;
+    
+    // AVAX pairs typically use 15-20bps
+    if (tokenInSymbol === 'AVAX' || tokenOutSymbol === 'AVAX') return 20;
+    
+    // Default to 20bps for other pairs
+    return 20;
   }
 
   /**
@@ -64,15 +91,17 @@ class TraderJoeAdapter {
   }
 
   /**
-   * Encode token swap transaction
+   * Encode token swap transaction (V2 Liquidity Book)
    * @param {string} tokenInAddress - Input token address
-   * @param {string} tokenOutAddress - Output token address
+   * @param {string} tokenOutAddress - Output token address  
    * @param {string} amountIn - Input amount
    * @param {string} userAddress - User's wallet address
    * @param {number} slippageTolerance - Slippage tolerance (default 1%)
+   * @param {string} tokenInSymbol - Input token symbol (for bin step selection)
+   * @param {string} tokenOutSymbol - Output token symbol (for bin step selection)
    * @returns {Promise<Object>} Transaction data
    */
-  async encodeSwap(tokenInAddress, tokenOutAddress, amountIn, userAddress, slippageTolerance = 1.0) {
+  async encodeSwap(tokenInAddress, tokenOutAddress, amountIn, userAddress, slippageTolerance = 1.0, tokenInSymbol = '', tokenOutSymbol = '') {
     // Get token decimals
     const tokenInContract = new ethers.Contract(
       tokenInAddress,
@@ -84,23 +113,37 @@ class TraderJoeAdapter {
     // Parse amount in
     const amountInWei = ethers.parseUnits(amountIn, decimalsIn);
 
-    // Get expected output amount
-    const path = [tokenInAddress, tokenOutAddress];
-    const amounts = await this.routerContract.getAmountsOut(amountInWei, path);
-    const expectedOut = amounts[amounts.length - 1];
+    // Determine bin step (fee tier) for this pair
+    const binStep = this.getBinStepForPair(tokenInSymbol, tokenOutSymbol);
+    console.log(`  📊 Using bin step: ${binStep}bps (${binStep/100}% fee)`);
 
-    // Calculate minimum output with slippage
+    // For now, estimate output with 3% slippage assumption (since we can't query easily)
+    // In production, you'd query the LBQuoter contract
+    const estimatedOut = amountInWei * 97n / 100n; // Rough 3% estimate
+    
+    // Calculate minimum output with user's slippage tolerance
     const slippageMultiplier = BigInt(Math.floor((100 - slippageTolerance) * 100));
-    const minAmountOut = (expectedOut * slippageMultiplier) / 10000n;
+    const minAmountOut = (estimatedOut * slippageMultiplier) / 10000n;
 
     // Deadline: 20 minutes from now
     const deadline = Math.floor(Date.now() / 1000) + 1200;
 
-    // Encode swap function
+    // Build Liquidity Book Path struct
+    const path = {
+      pairBinSteps: [binStep], // Array of bin steps (one per hop)
+      tokenPath: [tokenInAddress, tokenOutAddress] // Array of tokens
+    };
+
+    console.log(`  📝 Path:`, {
+      binSteps: path.pairBinSteps,
+      tokens: path.tokenPath
+    });
+
+    // Encode swap function for V2 Liquidity Book
     const data = this.routerContract.interface.encodeFunctionData('swapExactTokensForTokens', [
       amountInWei,
       minAmountOut,
-      path,
+      path, // V2 uses Path struct instead of simple array
       userAddress,
       deadline
     ]);
@@ -112,50 +155,57 @@ class TraderJoeAdapter {
       this.provider
     );
     const decimalsOut = await tokenOutContract.decimals();
-    const expectedOutFormatted = ethers.formatUnits(expectedOut, decimalsOut);
+    const estimatedOutFormatted = ethers.formatUnits(estimatedOut, decimalsOut);
     const minOutFormatted = ethers.formatUnits(minAmountOut, decimalsOut);
 
     return {
       to: this.routerAddress,
       data,
       value: '0',
-      description: `Swap ${amountIn} tokens (expected output: ${expectedOutFormatted}, min: ${minOutFormatted})`,
+      description: `Swap ${amountIn} tokens (estimated: ~${estimatedOutFormatted}, min: ${minOutFormatted})`,
       gasLimit: 500000,
-      expectedOutput: expectedOutFormatted,
+      expectedOutput: estimatedOutFormatted,
       minOutput: minOutFormatted
     };
   }
 
   /**
-   * Encode AVAX to token swap
+   * Encode AVAX to token swap (V2 Liquidity Book)
    * @param {string} tokenOutAddress - Output token address
    * @param {string} avaxAmount - AVAX amount to swap
    * @param {string} userAddress - User's wallet address
    * @param {number} slippageTolerance - Slippage tolerance (default 1%)
+   * @param {string} tokenOutSymbol - Output token symbol (for bin step selection)
    * @returns {Promise<Object>} Transaction data
    */
-  async encodeSwapAVAXForTokens(tokenOutAddress, avaxAmount, userAddress, slippageTolerance = 1.0) {
+  async encodeSwapAVAXForTokens(tokenOutAddress, avaxAmount, userAddress, slippageTolerance = 1.0, tokenOutSymbol = '') {
     const amountInWei = ethers.parseEther(avaxAmount);
     
-    // Path: WAVAX -> Token
-    const wavax = fujiConfig.TOKENS.WAVAX;
-    const path = [wavax, tokenOutAddress];
-
-    // Get expected output
-    const amounts = await this.routerContract.getAmountsOut(amountInWei, path);
-    const expectedOut = amounts[amounts.length - 1];
+    // Determine bin step for AVAX pair
+    const binStep = this.getBinStepForPair('AVAX', tokenOutSymbol);
+    console.log(`  📊 Using bin step: ${binStep}bps (${binStep/100}% fee)`);
+    
+    // Estimate output with 3% slippage assumption
+    const estimatedOut = amountInWei * 97n / 100n;
 
     // Calculate minimum output with slippage
     const slippageMultiplier = BigInt(Math.floor((100 - slippageTolerance) * 100));
-    const minAmountOut = (expectedOut * slippageMultiplier) / 10000n;
+    const minAmountOut = (estimatedOut * slippageMultiplier) / 10000n;
 
     // Deadline: 20 minutes from now
     const deadline = Math.floor(Date.now() / 1000) + 1200;
 
-    // Encode swap function
+    // Build Liquidity Book Path struct
+    const wavax = fujiConfig.TOKENS.WAVAX;
+    const path = {
+      pairBinSteps: [binStep],
+      tokenPath: [wavax, tokenOutAddress]
+    };
+
+    // Encode swap function for V2
     const data = this.routerContract.interface.encodeFunctionData('swapExactAVAXForTokens', [
       minAmountOut,
-      path,
+      path, // V2 uses Path struct
       userAddress,
       deadline
     ]);
@@ -170,14 +220,15 @@ class TraderJoeAdapter {
   }
 
   /**
-   * Encode token to AVAX swap
+   * Encode token to AVAX swap (V2 Liquidity Book)
    * @param {string} tokenInAddress - Input token address
    * @param {string} amountIn - Input amount
    * @param {string} userAddress - User's wallet address
    * @param {number} slippageTolerance - Slippage tolerance (default 1%)
+   * @param {string} tokenInSymbol - Input token symbol (for bin step selection)
    * @returns {Promise<Object>} Transaction data
    */
-  async encodeSwapTokensForAVAX(tokenInAddress, amountIn, userAddress, slippageTolerance = 1.0) {
+  async encodeSwapTokensForAVAX(tokenInAddress, amountIn, userAddress, slippageTolerance = 1.0, tokenInSymbol = '') {
     // Get token decimals
     const tokenInContract = new ethers.Contract(
       tokenInAddress,
@@ -187,26 +238,32 @@ class TraderJoeAdapter {
     const decimalsIn = await tokenInContract.decimals();
     const amountInWei = ethers.parseUnits(amountIn, decimalsIn);
 
-    // Path: Token -> WAVAX
-    const wavax = fujiConfig.TOKENS.WAVAX;
-    const path = [tokenInAddress, wavax];
+    // Determine bin step for AVAX pair
+    const binStep = this.getBinStepForPair(tokenInSymbol, 'AVAX');
+    console.log(`  📊 Using bin step: ${binStep}bps (${binStep/100}% fee)`);
 
-    // Get expected output
-    const amounts = await this.routerContract.getAmountsOut(amountInWei, path);
-    const expectedOut = amounts[amounts.length - 1];
+    // Estimate output with 3% slippage assumption
+    const estimatedOut = amountInWei * 97n / 100n;
 
     // Calculate minimum output with slippage
     const slippageMultiplier = BigInt(Math.floor((100 - slippageTolerance) * 100));
-    const minAmountOut = (expectedOut * slippageMultiplier) / 10000n;
+    const minAmountOut = (estimatedOut * slippageMultiplier) / 10000n;
 
     // Deadline: 20 minutes from now
     const deadline = Math.floor(Date.now() / 1000) + 1200;
 
-    // Encode swap function
+    // Build Liquidity Book Path struct
+    const wavax = fujiConfig.TOKENS.WAVAX;
+    const path = {
+      pairBinSteps: [binStep],
+      tokenPath: [tokenInAddress, wavax]
+    };
+
+    // Encode swap function for V2
     const data = this.routerContract.interface.encodeFunctionData('swapExactTokensForAVAX', [
       amountInWei,
       minAmountOut,
-      path,
+      path, // V2 uses Path struct
       userAddress,
       deadline
     ]);
@@ -221,7 +278,8 @@ class TraderJoeAdapter {
   }
 
   /**
-   * Get swap quote (simulation)
+   * Get swap quote (simulation) - Simplified for V2
+   * Note: V2 quoter contract would give better quotes, but this works as fallback
    * @param {string} tokenInAddress - Input token
    * @param {string} tokenOutAddress - Output token
    * @param {string} amountIn - Input amount
@@ -289,6 +347,123 @@ class TraderJoeAdapter {
     
     throw new Error(`Unknown token symbol: ${symbol}`);
   }
+
+  // ============================================
+  // HIGH-LEVEL EXECUTION METHODS (encode + execute)
+  // ============================================
+
+  /**
+   * Swap tokens (full execution) - V2 Liquidity Book
+   */
+  async swap(tokenInSymbol, tokenOutSymbol, amountIn, userAddress, slippageTolerance = 1.0) {
+    const { getAgentKitService } = require('./agentKitService');
+    const agentKit = getAgentKitService();
+    await agentKit.initialize();
+    
+    if (!userAddress) {
+      userAddress = await agentKit.getAddress();
+    }
+    
+    const tokenInAddress = this.getTokenAddress(tokenInSymbol);
+    const tokenOutAddress = this.getTokenAddress(tokenOutSymbol);
+    
+    // Step 1: Approve
+    console.log(`  1️⃣ Approving ${amountIn} ${tokenInSymbol}...`);
+    const approveTx = await this.encodeApprove(tokenInAddress, amountIn.toString());
+    const approveResult = await agentKit.sendTransaction(approveTx);
+    console.log(`  ✅ Approved! TX: ${approveResult.hash}`);
+    
+    // Step 2: Swap (pass symbols for bin step selection)
+    console.log(`  2️⃣ Swapping ${amountIn} ${tokenInSymbol} → ${tokenOutSymbol}...`);
+    const swapTx = await this.encodeSwap(
+      tokenInAddress, 
+      tokenOutAddress, 
+      amountIn.toString(), 
+      userAddress, 
+      slippageTolerance,
+      tokenInSymbol,  // Pass symbol for V2 bin step selection
+      tokenOutSymbol  // Pass symbol for V2 bin step selection
+    );
+    const result = await agentKit.sendTransaction(swapTx);
+    console.log(`  ✅ Swapped! TX: ${result.hash}`);
+    
+    return {
+      success: true,
+      txHash: result.hash,
+      approveTxHash: approveResult.hash
+    };
+  }
+
+  /**
+   * Swap AVAX for tokens (full execution) - V2 Liquidity Book
+   */
+  async swapAVAXForTokens(tokenOutSymbol, avaxAmount, userAddress, slippageTolerance = 1.0) {
+    const { getAgentKitService } = require('./agentKitService');
+    const agentKit = getAgentKitService();
+    await agentKit.initialize();
+    
+    if (!userAddress) {
+      userAddress = await agentKit.getAddress();
+    }
+    
+    const tokenOutAddress = this.getTokenAddress(tokenOutSymbol);
+    
+    console.log(`  🪙 Swapping ${avaxAmount} AVAX → ${tokenOutSymbol}...`);
+    const swapTx = await this.encodeSwapAVAXForTokens(
+      tokenOutAddress, 
+      avaxAmount.toString(), 
+      userAddress, 
+      slippageTolerance,
+      tokenOutSymbol  // Pass symbol for V2 bin step selection
+    );
+    const result = await agentKit.sendTransaction(swapTx);
+    console.log(`  ✅ Swapped! TX: ${result.hash}`);
+    
+    return {
+      success: true,
+      txHash: result.hash
+    };
+  }
+
+  /**
+   * Swap tokens for AVAX (full execution) - V2 Liquidity Book
+   */
+  async swapTokensForAVAX(tokenInSymbol, amountIn, userAddress, slippageTolerance = 1.0) {
+    const { getAgentKitService } = require('./agentKitService');
+    const agentKit = getAgentKitService();
+    await agentKit.initialize();
+    
+    if (!userAddress) {
+      userAddress = await agentKit.getAddress();
+    }
+    
+    const tokenInAddress = this.getTokenAddress(tokenInSymbol);
+    
+    // Step 1: Approve
+    console.log(`  1️⃣ Approving ${amountIn} ${tokenInSymbol}...`);
+    const approveTx = await this.encodeApprove(tokenInAddress, amountIn.toString());
+    const approveResult = await agentKit.sendTransaction(approveTx);
+    console.log(`  ✅ Approved! TX: ${approveResult.hash}`);
+    
+    // Step 2: Swap (pass symbol for V2 bin step selection)
+    console.log(`  2️⃣ Swapping ${amountIn} ${tokenInSymbol} → AVAX...`);
+    const swapTx = await this.encodeSwapTokensForAVAX(
+      tokenInAddress, 
+      amountIn.toString(), 
+      userAddress, 
+      slippageTolerance,
+      tokenInSymbol  // Pass symbol for V2 bin step selection
+    );
+    const result = await agentKit.sendTransaction(swapTx);
+    console.log(`  ✅ Swapped! TX: ${result.hash}`);
+    
+    return {
+      success: true,
+      txHash: result.hash,
+      approveTxHash: approveResult.hash
+    };
+  }
 }
 
 module.exports = new TraderJoeAdapter();
+

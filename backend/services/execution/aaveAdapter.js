@@ -33,16 +33,23 @@ class AaveAdapter {
     if (this.initialized) return;
 
     try {
-      const PROVIDER_ABI = ['function getPool() external view returns (address)'];
-      const addressesProvider = new ethers.Contract(
-        fujiConfig.AAVE.POOL_ADDRESSES_PROVIDER,
-        PROVIDER_ABI,
-        this.provider
-      );
+      // Use hardcoded pool address if available, otherwise fetch dynamically
+      if (fujiConfig.AAVE.POOL) {
+        this.poolAddress = fujiConfig.AAVE.POOL;
+        console.log('✅ Aave Adapter initialized (using hardcoded pool)');
+        console.log('  Pool:', this.poolAddress);
+      } else {
+        const PROVIDER_ABI = ['function getPool() external view returns (address)'];
+        const addressesProvider = new ethers.Contract(
+          fujiConfig.AAVE.POOL_ADDRESSES_PROVIDER,
+          PROVIDER_ABI,
+          this.provider
+        );
 
-      this.poolAddress = await addressesProvider.getPool();
-      console.log('✅ Aave Adapter initialized');
-      console.log('  Pool:', this.poolAddress);
+        this.poolAddress = await addressesProvider.getPool();
+        console.log('✅ Aave Adapter initialized (fetched from provider)');
+        console.log('  Pool:', this.poolAddress);
+      }
       
       this.initialized = true;
     } catch (error) {
@@ -262,6 +269,132 @@ class AaveAdapter {
     }
     
     throw new Error(`Unknown token symbol: ${symbol}`);
+  }
+
+  // ============================================
+  // HIGH-LEVEL EXECUTION METHODS (encode + execute)
+  // ============================================
+
+  /**
+   * Supply tokens to Aave (full execution)
+   */
+  async supply(tokenSymbol, amount) {
+    await this.initialize();
+    
+    const { getAgentKitService } = require('./agentKitService');
+    const agentKit = getAgentKitService();
+    await agentKit.initialize();
+    
+    const userAddress = await agentKit.getAddress();
+    const tokenAddress = this.getTokenAddress(tokenSymbol);
+    
+    // Step 1: Approve
+    console.log(`  1️⃣ Approving ${amount} ${tokenSymbol}...`);
+    const approveTx = await this.encodeApprove(tokenAddress, amount.toString());
+    const approveResult = await agentKit.sendTransaction(approveTx);
+    console.log(`  ✅ Approved! TX: ${approveResult.hash}`);
+    
+    // Step 2: Supply
+    console.log(`  2️⃣ Supplying ${amount} ${tokenSymbol}...`);
+    const supplyTx = await this.encodeSupply(tokenAddress, amount.toString(), userAddress);
+    const supplyResult = await agentKit.sendTransaction(supplyTx);
+    console.log(`  ✅ Supplied! TX: ${supplyResult.hash}`);
+    
+    return {
+      success: true,
+      txHash: supplyResult.hash,
+      approveTxHash: approveResult.hash
+    };
+  }
+
+  /**
+   * Withdraw tokens from Aave (full execution)
+   */
+  async withdraw(tokenSymbol, amount, userAddress) {
+    await this.initialize();
+    
+    const { getAgentKitService } = require('./agentKitService');
+    const agentKit = getAgentKitService();
+    await agentKit.initialize();
+    
+    if (!userAddress) {
+      userAddress = await agentKit.getAddress();
+    }
+    
+    const tokenAddress = this.getTokenAddress(tokenSymbol);
+    
+    console.log(`  📤 Withdrawing ${amount} ${tokenSymbol}...`);
+    const withdrawTx = await this.encodeWithdraw(tokenAddress, amount.toString(), userAddress);
+    const result = await agentKit.sendTransaction(withdrawTx);
+    console.log(`  ✅ Withdrawn! TX: ${result.hash}`);
+    
+    return {
+      success: true,
+      txHash: result.hash
+    };
+  }
+
+  /**
+   * Borrow tokens from Aave (full execution)
+   */
+  async borrow(tokenSymbol, amount, userAddress, interestRateMode = 2) {
+    await this.initialize();
+    
+    const { getAgentKitService } = require('./agentKitService');
+    const agentKit = getAgentKitService();
+    await agentKit.initialize();
+    
+    if (!userAddress) {
+      userAddress = await agentKit.getAddress();
+    }
+    
+    const tokenAddress = this.getTokenAddress(tokenSymbol);
+    
+    console.log(`  💳 Borrowing ${amount} ${tokenSymbol}...`);
+    const borrowTx = await this.encodeBorrow(tokenAddress, amount.toString(), userAddress, interestRateMode);
+    const result = await agentKit.sendTransaction(borrowTx);
+    console.log(`  ✅ Borrowed! TX: ${result.hash}`);
+    
+    return {
+      success: true,
+      txHash: result.hash
+    };
+  }
+
+  /**
+   * Repay borrowed tokens to Aave (full execution)
+   */
+  async repay(tokenSymbol, amount, userAddress, interestRateMode = 2) {
+    await this.initialize();
+    
+    const { getAgentKitService } = require('./agentKitService');
+    const agentKit = getAgentKitService();
+    await agentKit.initialize();
+    
+    if (!userAddress) {
+      userAddress = await agentKit.getAddress();
+    }
+    
+    const tokenAddress = this.getTokenAddress(tokenSymbol);
+    
+    // Step 1: Approve (if not max)
+    if (amount !== 'max') {
+      console.log(`  1️⃣ Approving ${amount} ${tokenSymbol}...`);
+      const approveTx = await this.encodeApprove(tokenAddress, amount.toString());
+      const approveResult = await agentKit.sendTransaction(approveTx);
+      console.log(`  ✅ Approved! TX: ${approveResult.hash}`);
+    }
+    
+    // Step 2: Repay
+    console.log(`  2️⃣ Repaying ${amount} ${tokenSymbol}...`);
+    const repayTx = await this.encodeRepay(tokenAddress, amount.toString(), userAddress, interestRateMode);
+    const result = await agentKit.sendTransaction(repayTx);
+    console.log(`  ✅ Repaid! TX: ${result.hash}`);
+    
+    return {
+      success: true,
+      txHash: result.hash
+    };
   }
 }
 

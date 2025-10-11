@@ -4,13 +4,14 @@
  * Connects Strategy Planner output → Protocol Adapters → AgentKit → Blockchain
  */
 
-const agentKitService = require('./agentKitService');
+const { getAgentKitService } = require('./agentKitService');
 const aaveAdapter = require('./aaveAdapter');
 const traderJoeAdapter = require('./traderJoeAdapter');
 
 class ExecutionEngine {
   constructor() {
     this.initialized = false;
+    this.agentKitService = null;
   }
 
   /**
@@ -19,7 +20,8 @@ class ExecutionEngine {
   async initialize() {
     if (this.initialized) return;
     
-    await agentKitService.initialize();
+    this.agentKitService = getAgentKitService();
+    await this.agentKitService.initialize();
     await aaveAdapter.initialize();
     
     this.initialized = true;
@@ -41,7 +43,7 @@ class ExecutionEngine {
     console.log('  Total actions:', actions.length);
 
     // Use AgentKit wallet if user address not provided
-    const executorAddress = userAddress || agentKitService.getWalletAddress();
+    const executorAddress = userAddress || this.agentKitService.getWalletAddress();
     console.log('  Executor:', executorAddress);
 
     const results = [];
@@ -66,7 +68,7 @@ class ExecutionEngine {
         }
 
         // Execute transaction
-        const txResult = await agentKitService.sendTransaction(txData);
+        const txResult = await this.agentKitService.sendTransaction(txData);
         
         results.push({
           step: action.step,
@@ -209,7 +211,7 @@ class ExecutionEngine {
     console.log('\n🔍 Simulating strategy execution...');
     console.log('  Strategy:', strategy.title);
 
-    const executorAddress = userAddress || agentKitService.getWalletAddress();
+    const executorAddress = userAddress || this.agentKitService.getWalletAddress();
     const simulations = [];
 
     try {
@@ -229,7 +231,7 @@ class ExecutionEngine {
         }
 
         // Simulate transaction
-        const simulation = await agentKitService.simulateTransaction(txData);
+        const simulation = await this.agentKitService.simulateTransaction(txData);
         
         simulations.push({
           step: action.step,
@@ -275,7 +277,7 @@ class ExecutionEngine {
    * @returns {Promise<Object>} Transaction status
    */
   async getTransactionStatus(txHash) {
-    return await agentKitService.getTransactionStatus(txHash);
+    return await this.agentKitService.getTransactionStatus(txHash);
   }
 
   /**
@@ -284,15 +286,15 @@ class ExecutionEngine {
    */
   async getWalletBalance() {
     await this.initialize();
-    return await agentKitService.getBalance();
+    return await this.agentKitService.getBalance();
   }
 
   /**
    * Get wallet address
    * @returns {string} Wallet address
    */
-  getWalletAddress() {
-    return agentKitService.getWalletAddress();
+  async getWalletAddress() {
+    return await this.agentKitService.getAddress();
   }
 }
 

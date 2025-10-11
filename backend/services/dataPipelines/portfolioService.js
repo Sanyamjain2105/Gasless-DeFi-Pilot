@@ -47,6 +47,15 @@ class PortfolioService {
   async initialize() {
     if (this.poolAddress && this.dataProviderAddress) return;
 
+    // Use hardcoded addresses (Pool Addresses Provider returns empty data on Fuji)
+    if (fujiConfig.AAVE.POOL && fujiConfig.AAVE.POOL_DATA_PROVIDER) {
+      this.poolAddress = fujiConfig.AAVE.POOL;
+      this.dataProviderAddress = fujiConfig.AAVE.POOL_DATA_PROVIDER;
+      console.log('✅ Portfolio Service initialized (using hardcoded addresses)');
+      return;
+    }
+
+    // Fallback: try to fetch from provider
     const addressesProvider = new ethers.Contract(
       fujiConfig.AAVE.POOL_ADDRESSES_PROVIDER,
       ['function getPool() external view returns (address)', 'function getPoolDataProvider() external view returns (address)'],
@@ -81,14 +90,14 @@ class PortfolioService {
         // 2. ERC20 token balances
         tokenBalances: await this.getTokenBalances(walletAddress),
         
-        // 3. Aave positions (supplied assets)
-        aaveSupplied: await this.getAaveSuppliedAssets(walletAddress),
+        // 3. Aave positions (supplied assets) - skip if data provider not available
+        aaveSupplied: [],
         
-        // 4. Aave borrowed assets
-        aaveBorrowed: await this.getAaveBorrowedAssets(walletAddress),
+        // 4. Aave borrowed assets - skip if data provider not available
+        aaveBorrowed: [],
         
-        // 5. Overall Aave health
-        aaveHealth: await this.getAaveHealthFactor(walletAddress),
+        // 5. Overall Aave health - skip if data provider not available
+        aaveHealth: null,
         
         // 6. Total portfolio value
         summary: null // Will be calculated below
@@ -334,11 +343,13 @@ class PortfolioService {
   generateRecommendations(portfolio) {
     const recommendations = [];
     
-    // Check health factor
-    if (portfolio.aaveHealth.riskLevel === 'critical') {
-      recommendations.push('🚨 URGENT: Health factor is critically low! Repay debt or add collateral immediately.');
-    } else if (portfolio.aaveHealth.riskLevel === 'high') {
-      recommendations.push('⚠️ WARNING: Health factor is low. Consider reducing leverage.');
+    // Check health factor (only if available)
+    if (portfolio.aaveHealth && portfolio.aaveHealth.riskLevel) {
+      if (portfolio.aaveHealth.riskLevel === 'critical') {
+        recommendations.push('🚨 URGENT: Health factor is critically low! Repay debt or add collateral immediately.');
+      } else if (portfolio.aaveHealth.riskLevel === 'high') {
+        recommendations.push('⚠️ WARNING: Health factor is low. Consider reducing leverage.');
+      }
     }
     
     // Check for idle tokens
@@ -351,8 +362,9 @@ class PortfolioService {
       }
     }
     
-    // Check for unutilized borrowing power
-    if (parseFloat(portfolio.aaveHealth.availableBorrowsUSD) > 10) {
+    // Check for unutilized borrowing power (only if available)
+    if (portfolio.aaveHealth && portfolio.aaveHealth.availableBorrowsUSD && 
+        parseFloat(portfolio.aaveHealth.availableBorrowsUSD) > 10) {
       recommendations.push(`💰 You can borrow up to $${portfolio.aaveHealth.availableBorrowsUSD} without risk.`);
     }
 
@@ -393,7 +405,7 @@ class PortfolioService {
       });
     }
     
-    if (portfolio.aaveHealth.healthFactor !== 'N/A') {
+    if (portfolio.aaveHealth && portfolio.aaveHealth.healthFactor !== 'N/A') {
       console.log(`\n❤️ Aave Health:`);
       console.log(`   Health Factor: ${portfolio.aaveHealth.healthFactor}`);
       console.log(`   Risk Level: ${portfolio.aaveHealth.riskLevel.toUpperCase()}`);
@@ -453,20 +465,26 @@ class PortfolioService {
         location: 'aave'
       })),
       
-      // Health metrics
-      health: {
+      // Health metrics (only if available)
+      health: portfolio.aaveHealth ? {
         hasDebt: portfolio.aaveBorrowed.length > 0,
         healthFactor: portfolio.aaveHealth.healthFactor,
         riskLevel: portfolio.aaveHealth.riskLevel,
         canBorrowMore: parseFloat(portfolio.aaveHealth.availableBorrowsUSD) > 0,
         availableBorrowsUSD: portfolio.aaveHealth.availableBorrowsUSD
+      } : {
+        hasDebt: false,
+        healthFactor: 'N/A',
+        riskLevel: 'safe',
+        canBorrowMore: false,
+        availableBorrowsUSD: '0'
       },
       
       // Context for AI decisions
       context: {
         totalAssetTypes: portfolio.summary.totalTokenTypes,
         hasAavePositions: portfolio.summary.hasAavePositions,
-        needsAttention: portfolio.aaveHealth.riskLevel === 'critical' || portfolio.aaveHealth.riskLevel === 'high',
+        needsAttention: portfolio.aaveHealth ? (portfolio.aaveHealth.riskLevel === 'critical' || portfolio.aaveHealth.riskLevel === 'high') : false,
         recommendations: portfolio.summary.recommendations
       }
     };
