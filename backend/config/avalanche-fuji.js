@@ -33,16 +33,21 @@ module.exports = {
     // Native token wrapper
     WAVAX: '0x8d3d33232bfcb7B901846AE7B8E84aE282ee2882', // Aave V3 Fuji WAVAX
     
-    // Stablecoins on Fuji - Aave V3 Reserve Tokens
-    USDC: '0x6a17716Ce178e84835cfA73AbdB71cb455032456', // Aave V3 Fuji USDC
-    USDT: '0x0343A9099f42868C1E8Ae9e501Abc043FD5fD816', // Aave V3 Fuji USDT
-    DAI: '0xE8BA4db946a310A1Aca92571A53D3bdE834B5409', // Aave V3 Fuji DAI
+    // Stablecoins on Fuji - ACTUAL TESTNET TOKENS (from Aave UI faucet)
+    USDC: '0xCaC7Ffa82c0f43EBB0FC11FCd32123EcA46626cf', // YOUR testnet USDC
+    DAI: '0x676bD5B5d0955925aeCe653C50426940c58036c8', // YOUR testnet DAI
     
-    // Other test tokens
+    // Other test tokens (from Aave UI faucet)
+    AAVE: '0xfB4CeA030Fa61FC435E922CFDc4bF9C80456E19b', // YOUR testnet AAVE
+    WBTC: '0x0EFD8Ad2231c0B9C4d63F892E0a0a59a626Ce88d', // YOUR testnet WBTC
+    WETH: '0xf97b6C636167B529B6f1D729Bd9bC0e2Bd491848', // YOUR testnet WETH
+    
+    // Aave aTokens (interest-bearing tokens)
+    aAvaDAI: '0xc2E0542ae75DF6ceC02fea12972918a5D18Eb956', // aToken for DAI
+    
+    // Other tokens (may need updating if you use them)
+    USDT: '0x0343A9099f42868C1E8Ae9e501Abc043FD5fD816', // Aave V3 Fuji USDT
     LINK: '0x1410420D603293cc0Eec6eC0234a5c4b4061f4B1', // Aave V3 Fuji LINK
-    WBTC: '0x9BDf15A56a03A542eA588137233013aBC5A4B98a', // Aave V3 Fuji WBTC
-    WETH: '0x4288C8fa6A7Dd3fD62cc8306883df6E68e0627A0', // Aave V3 Fuji WETH
-    AAVE: '0x6B07B2dD6879E56f522C79531cAa2A9306304F05', // Aave V3 Fuji AAVE
   },
 
   // Chainlink Price Feeds on Fuji

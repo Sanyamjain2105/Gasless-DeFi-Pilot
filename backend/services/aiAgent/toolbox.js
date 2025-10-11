@@ -14,7 +14,9 @@ class Toolbox {
       traderJoe: null,
       intentParser: null,
       strategyPlanner: null,
-      executionEngine: null
+      executionEngine: null,
+      portfolio: null,  // 🎯 Portfolio Service
+      reasoningAgent: null  // 🧠 NEW: Reasoning Agent for complex analysis
     };
 
     // Tool definitions
@@ -220,7 +222,8 @@ class Toolbox {
         params: {},
         execute: async () => {
           const service = this.getAaveService();
-          return await service.getYieldOpportunities();
+          await service.initialize(); // Initialize first
+          return await service.getBestYieldOpportunities();
         }
       },
 
@@ -232,6 +235,31 @@ class Toolbox {
         execute: async (params) => {
           const service = this.getAaveService();
           return await service.getUserAccountData(params.address);
+        }
+      },
+
+      // ============================================
+      // 🎯 PORTFOLIO TOOLS (Complete Wallet View)
+      // ============================================
+      'get_complete_portfolio': {
+        name: 'get_complete_portfolio',
+        description: '🎯 GET COMPLETE PORTFOLIO - Shows ALL assets: AVAX, tokens, Aave positions, debt, health factor. USE THIS FIRST before making any strategy!',
+        category: 'portfolio',
+        params: { address: 'string (wallet address)' },
+        execute: async (params) => {
+          const service = this.getPortfolioService();
+          return await service.getCompletePortfolio(params.address);
+        }
+      },
+
+      'get_portfolio_for_ai': {
+        name: 'get_portfolio_for_ai',
+        description: 'Get portfolio in AI-friendly format (simplified view of all assets and positions)',
+        category: 'portfolio',
+        params: { address: 'string (wallet address)' },
+        execute: async (params) => {
+          const service = this.getPortfolioService();
+          return await service.getPortfolioForAI(params.address);
         }
       },
 
@@ -321,6 +349,120 @@ class Toolbox {
             params.userAddress
           );
         }
+      },
+
+      // ============================================
+      // 🧠 REASONING AGENT TOOLS (Complex Analysis)
+      // ============================================
+      'find_least_liquid_asset': {
+        name: 'find_least_liquid_asset',
+        description: '🧠 AI analyzes portfolio to identify the LEAST LIQUID asset (hardest to sell/convert)',
+        category: 'reasoning',
+        params: {
+          portfolio: 'object (portfolio data)',
+          liquidityData: 'object (optional DEX liquidity data)'
+        },
+        execute: async (params) => {
+          const service = this.getReasoningAgent();
+          return await service.findLeastLiquidAsset(params.portfolio, params.liquidityData);
+        }
+      },
+
+      'find_best_yield_opportunity': {
+        name: 'find_best_yield_opportunity',
+        description: '🧠 AI analyzes available yield opportunities and recommends the BEST one',
+        category: 'reasoning',
+        params: {
+          portfolio: 'object (user portfolio)',
+          aavePools: 'array (Aave pool data)',
+          dexPools: 'array (optional DEX pools)'
+        },
+        execute: async (params) => {
+          const service = this.getReasoningAgent();
+          return await service.findBestYieldOpportunity(params.portfolio, params.aavePools, params.dexPools);
+        }
+      },
+
+      'analyze_optimal_swap_path': {
+        name: 'analyze_optimal_swap_path',
+        description: '🧠 AI finds the BEST swap route considering slippage, gas, and liquidity',
+        category: 'reasoning',
+        params: {
+          fromToken: 'string (source token)',
+          toToken: 'string (destination token)',
+          amount: 'string (amount to swap)',
+          marketData: 'object (market and liquidity data)'
+        },
+        execute: async (params) => {
+          const service = this.getReasoningAgent();
+          return await service.analyzeOptimalSwapPath(
+            params.fromToken,
+            params.toToken,
+            params.amount,
+            params.marketData
+          );
+        }
+      },
+
+      'analyze_rebalancing_needs': {
+        name: 'analyze_rebalancing_needs',
+        description: '🧠 AI analyzes if portfolio needs rebalancing and recommends specific trades',
+        category: 'reasoning',
+        params: {
+          portfolio: 'object (current portfolio)',
+          targetAllocation: 'object (optional target allocation)'
+        },
+        execute: async (params) => {
+          const service = this.getReasoningAgent();
+          return await service.analyzeRebalancingNeeds(params.portfolio, params.targetAllocation);
+        }
+      },
+
+      'analyze_copy_trading_opportunity': {
+        name: 'analyze_copy_trading_opportunity',
+        description: '🧠 AI evaluates whether to copy trades from smart wallets',
+        category: 'reasoning',
+        params: {
+          smartWallets: 'array (top performing wallets)',
+          recentTrades: 'array (recent trades)',
+          userPortfolio: 'object (user portfolio)'
+        },
+        execute: async (params) => {
+          const service = this.getReasoningAgent();
+          return await service.analyzeCopyTradingOpportunity(
+            params.smartWallets,
+            params.recentTrades,
+            params.userPortfolio
+          );
+        }
+      },
+
+      'perform_health_check': {
+        name: 'perform_health_check',
+        description: '🧠 AI performs comprehensive portfolio health analysis with risk assessment',
+        category: 'reasoning',
+        params: {
+          portfolio: 'object (complete portfolio)',
+          marketData: 'object (market conditions)'
+        },
+        execute: async (params) => {
+          const service = this.getReasoningAgent();
+          return await service.performHealthCheck(params.portfolio, params.marketData);
+        }
+      },
+
+      'perform_reasoning_task': {
+        name: 'perform_reasoning_task',
+        description: '🧠 AI performs ANY custom analytical task - use this for complex questions that need deep analysis',
+        category: 'reasoning',
+        params: {
+          task: 'string (description of what to analyze)',
+          context: 'object (all relevant data)'
+        },
+        execute: async (params) => {
+          const service = this.getReasoningAgent();
+          return await service.performReasoningTask(params.task, params.context);
+        }
       }
     };
   }
@@ -359,6 +501,22 @@ class Toolbox {
       this.services.aave = new AaveService();
     }
     return this.services.aave;
+  }
+
+  getPortfolioService() {
+    if (!this.services.portfolio) {
+      const PortfolioService = require('../dataPipelines/portfolioService');
+      this.services.portfolio = new PortfolioService();
+    }
+    return this.services.portfolio;
+  }
+
+  getReasoningAgent() {
+    if (!this.services.reasoningAgent) {
+      const ReasoningAgent = require('./reasoningAgent');
+      this.services.reasoningAgent = new ReasoningAgent();
+    }
+    return this.services.reasoningAgent;
   }
 
   getTraderJoeService() {

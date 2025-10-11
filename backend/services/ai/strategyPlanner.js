@@ -9,12 +9,14 @@ const AaveService = require('../dataPipelines/aaveService');
 const TraderJoeService = require('../dataPipelines/traderJoeService');
 const NansenService = require('../dataPipelines/nansenService');
 const CoinGeckoService = require('../dataPipelines/coinGeckoService');
+const PortfolioService = require('../dataPipelines/portfolioService');
 
 // Instantiate services
 const aaveService = new AaveService();
 const traderJoeService = new TraderJoeService();
 const nansenService = new NansenService(process.env.NANSEN_API_KEY);
 const coinGeckoService = new CoinGeckoService(process.env.COINGECKO_API_KEY);
+const portfolioService = new PortfolioService();
 
 class StrategyPlanner {
   constructor() {
@@ -34,22 +36,34 @@ class StrategyPlanner {
     try {
       console.log(`\n🤖 Generating strategy for: ${intent.type}`);
       
+      // 🎯 FETCH USER'S COMPLETE PORTFOLIO FIRST!
+      let userPortfolio = null;
+      if (userAddress) {
+        console.log(`💼 Fetching portfolio for ${userAddress}...`);
+        try {
+          userPortfolio = await portfolioService.getPortfolioForAI(userAddress);
+          console.log(`✅ Portfolio loaded: ${userPortfolio.ownedAssets.length} assets`);
+        } catch (error) {
+          console.warn(`⚠️  Could not fetch portfolio: ${error.message}`);
+        }
+      }
+      
       // Route to appropriate strategy generator
       switch (intent.type) {
         case 'yield_farming':
-          return await this.generateYieldFarmingStrategy(intent, userAddress);
+          return await this.generateYieldFarmingStrategy(intent, userAddress, userPortfolio);
         
         case 'copy_trading':
-          return await this.generateCopyTradingStrategy(intent, userAddress);
+          return await this.generateCopyTradingStrategy(intent, userAddress, userPortfolio);
         
         case 'portfolio_rebalancing':
-          return await this.generateRebalancingStrategy(intent, userAddress);
+          return await this.generateRebalancingStrategy(intent, userAddress, userPortfolio);
         
         case 'swap':
-          return await this.generateSwapStrategy(intent, userAddress);
+          return await this.generateSwapStrategy(intent, userAddress, userPortfolio);
         
         case 'withdraw':
-          return await this.generateWithdrawStrategy(intent, userAddress);
+          return await this.generateWithdrawStrategy(intent, userAddress, userPortfolio);
         
         default:
           throw new Error(`Unknown strategy type: ${intent.type}`);
