@@ -141,7 +141,7 @@ router.post('/full-strategy', async (req, res) => {
 
     // Step 1: Parse intent
     console.log('🤖 Parsing user input...');
-    const intentResult = await intentParser.parseIntent(userInput, userAddress);
+  const intentResult = await intentParser.parseIntent(userInput, userAddress);
 
     if (!intentResult.success) {
       return res.status(400).json({
@@ -173,7 +173,9 @@ router.post('/full-strategy', async (req, res) => {
       userInput,
       intent: intentResult.intent,
       confidence: intentResult.confidence,
+      intentAiFallbackUsed: !!intentResult.aiFallbackUsed,
       strategy: strategyResult.strategy,
+      strategyAiFallbackUsed: !!strategyResult.strategy?.aiFallbackUsed,
       actions: strategyResult.actions,
       riskScore: strategyResult.riskScore,
       riskLevel: strategyResult.riskLevel,

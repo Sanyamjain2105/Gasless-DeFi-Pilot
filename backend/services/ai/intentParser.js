@@ -35,13 +35,72 @@ class IntentParser {
   async parseIntent(userInput, userAddress = null) {
     try {
       const prompt = this.buildIntentParsingPrompt(userInput, userAddress);
-      
-      console.log(`📝 Sending prompt to Gemini (length: ${prompt.length} chars)...`);
-      const result = await this.model.generateContent(prompt);
-      const response = await result.response;
-      const text = response.text();
-      
-      console.log(`✅ Received response from Gemini (length: ${text.length} chars)`);
+
+      // Retry/backoff for 429/503 transient errors
+      let lastErr;
+      let text = '';
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        try {
+          console.log(`📝 [Gemini] attempt ${attempt} -> prompt length: ${prompt.length}`);
+          const result = await this.model.generateContent(prompt);
+          const response = await result.response;
+          text = response.text();
+          console.log(`✅ [Gemini] response length: ${text.length}`);
+          break;
+        } catch (err) {
+          lastErr = err;
+          const status = err?.status || err?.statusCode;
+          console.warn(`⚠️ [Gemini] attempt ${attempt} failed (${status || err.message})`);
+          if (status === 429 || status === 503) {
+            const delay = 400 * attempt;
+            await new Promise(r => setTimeout(r, delay));
+            continue;
+          }
+          throw err;
+        }
+      }
+      if (!text) {
+        // Build a conservative rule-based fallback intent
+        const normalized = (userInput || '').toLowerCase();
+        const isSwap = /swap|convert|exchange/.test(normalized);
+        const isYield = /yield|lend|aave|apy|interest/.test(normalized);
+        const isCopy = /copy|mirror|wallet/.test(normalized);
+        const isRebalance = /rebalance|allocation|percent/.test(normalized);
+
+        let type = 'swap';
+        if (isYield) type = 'yield_farming';
+        else if (isCopy) type = 'copy_trading';
+        else if (isRebalance) type = 'portfolio_rebalancing';
+
+        // Extract simple amount and token hints
+        const amtMatch = normalized.match(/(\d+\.?\d*)\s*(avax|usdc|usdt)?/);
+        const amount = amtMatch ? Number(amtMatch[1]) : null;
+        const tokenSymbol = (amtMatch && amtMatch[2]) ? amtMatch[2].toUpperCase() : (isSwap ? 'AVAX' : 'USDC');
+
+        const fallbackIntent = {
+          type,
+          amount,
+          tokenSymbol,
+          riskTolerance: 'conservative',
+          preferences: {
+            targetToken: isSwap ? 'USDC' : undefined,
+            maxSlippage: 0.5,
+            preferredProtocols: ['Trader Joe']
+          },
+          constraints: { minLiquidity: 10000 },
+          confidence: 0.5
+        };
+
+        console.warn('↩️ Using rule-based fallback intent due to AI unavailability:', fallbackIntent);
+        const validatedIntent = this.validateIntent(fallbackIntent);
+        return {
+          success: true,
+          intent: validatedIntent,
+          rawInput: userInput,
+          confidence: validatedIntent.confidence,
+          aiFallbackUsed: true
+        };
+      }
       
       // Extract JSON from response
       const intent = this.extractJSON(text);
@@ -61,10 +120,20 @@ class IntentParser {
       if (error.response) {
         console.error('   Response:', error.response);
       }
+      // Final fallback if even rule-based flow throws for some reason
       return {
-        success: false,
-        error: error.message,
-        rawInput: userInput
+        success: true,
+        intent: {
+          type: 'swap',
+          amount: null,
+          tokenSymbol: 'AVAX',
+          riskTolerance: 'conservative',
+          preferences: { targetToken: 'USDC', maxSlippage: 0.5, preferredProtocols: ['Trader Joe'] },
+          constraints: { minLiquidity: 10000 },
+          confidence: 0.4
+        },
+        rawInput: userInput,
+        aiFallbackUsed: true
       };
     }
   }

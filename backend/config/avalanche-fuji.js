@@ -40,37 +40,9 @@ module.exports = {
 
   // Common Fuji Testnet Tokens (OFFICIAL 2025 Addresses)
   TOKENS: {
-    // Native token wrapper
-    WAVAX: '0xB31f66AA3C1e785363F0875A1B74E27b85FD66c7', // Official WAVAX
-    
-    // TRADER JOE POOL TOKENS (for DEX swaps) ⭐ USE THESE FOR SWAPS
-    USDC: '0xB6076C93701D6a07266c31066B298AeC6dd65c2d', // Trader Joe pool USDC
-    USDT: '0xAb231A5744C8E6c45481754928cCfFFFD4aa0732', // Trader Joe pool USDT
-    
-    // AAVE V3 RESERVE TOKENS (for lending) ⭐ USE THESE FOR AAVE
-    USDC_AAVE: '0x6a17716Ce178e84835cfA73AbdB71cb455032456', // Aave USDC Reserve ✅ WORKING
-    DAI_AAVE: '0xd586E7F844cEa2F87f50152665BCbc2C279D8d70', // Aave DAI Reserve
-    USDT_AAVE: '0xc7198437980c041c805A1EDcbA50c1Ce5db95118', // Aave USDT Reserve
-    
-    // Other official tokens
-    WETH: '0x49D5c2BdFfac6CE2BFdB6640F4F80f226bc10bAB', // Official WETH
-    LINK: '0x5947BB275c521040051D82396192181b413227A3', // Official LINK
-    AAVE: '0x63a72806098Bd3D9520cC43356dD78afe5D386D9', // Official AAVE
-    JOE: '0x6e84a6216ea6dacc71ee8e6b0a5b7322eebc0fdd', // Official JOE
-    
-    // Legacy faucet tokens (DON'T USE FOR PROTOCOLS)
-    USDC_FAUCET: '0xCaC7Ffa82c0f43EBB0FC11FCd32123EcA46626cf', // Faucet USDC (won't work with Trader Joe)
-    DAI_FAUCET: '0x676bD5B5d0955925aeCe653C50426940c58036c8', // Faucet DAI
-    AAVE_FAUCET: '0xfB4CeA030Fa61FC435E922CFDc4bF9C80456E19b', // Faucet AAVE
-    WBTC_FAUCET: '0x0EFD8Ad2231c0B9C4d63F892E0a0a59a626Ce88d', // Faucet WBTC
-    WETH_FAUCET: '0xf97b6C636167B529B6f1D729Bd9bC0e2Bd491848', // Faucet WETH
-    
-    // Aave aTokens (interest-bearing tokens)
-    aAvaDAI: '0xc2E0542ae75DF6ceC02fea12972918a5D18Eb956', // aToken for DAI
-    
-    // Other tokens (may need updating if you use them)
-    USDT: '0x0343A9099f42868C1E8Ae9e501Abc043FD5fD816', // Aave V3 Fuji USDT
-    LINK: '0x1410420D603293cc0Eec6eC0234a5c4b4061f4B1', // Aave V3 Fuji LINK
+    WAVAX: '0xd00ae08403B9bbb9124bB305C09058E32C39A48c',
+  USDC: '0x5425890298aed601595a70AB815c96711a31Bc65',
+  USDT: '0xAb231A5744C8E6c45481754928cCfFFFD4aa0732', 
   },
 
   // Chainlink Price Feeds on Fuji

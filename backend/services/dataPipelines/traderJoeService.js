@@ -5,18 +5,13 @@ const fujiConfig = require('../../config/avalanche-fuji');
 // Cache with 5 minute TTL
 const cache = new NodeCache({ stdTTL: 300 });
 
-// Trader Joe Router V2 ABI (minimal)
-const ROUTER_ABI = [
-  'function getAmountsOut(uint amountIn, address[] memory path) public view returns (uint[] memory amounts)',
-  'function factory() external pure returns (address)',
-  'function WAVAX() external pure returns (address)'
+// Legacy Trader Joe V2 (Uniswap-like) ABIs
+const V2_ROUTER_ABI = [
+  'function getAmountsOut(uint256 amountIn, address[] calldata path) view returns (uint256[] memory amounts)'
 ];
 
-// Trader Joe Factory ABI (minimal)
-const FACTORY_ABI = [
-  'function getPair(address tokenA, address tokenB) external view returns (address pair)',
-  'function allPairs(uint) external view returns (address pair)',
-  'function allPairsLength() external view returns (uint)'
+const V2_FACTORY_ABI = [
+  'function getPair(address tokenA, address tokenB) external view returns (address pair)'
 ];
 
 // Trader Joe Pair ABI (minimal)
@@ -38,20 +33,28 @@ const ERC20_ABI = [
 class TraderJoeService {
   constructor(rpcUrl = fujiConfig.RPC_URL) {
     this.provider = new ethers.JsonRpcProvider(rpcUrl);
-    this.routerContract = new ethers.Contract(
-      fujiConfig.TRADER_JOE.ROUTER_V2,
-      ROUTER_ABI,
+
+    // Use legacy v2 router/factory for quoting (compatible with getAmountsOut / getPair)
+    this.v2Router = new ethers.Contract(
+      fujiConfig.TRADER_JOE.ROUTER_V2_OLD,
+      V2_ROUTER_ABI,
       this.provider
     );
-    this.factoryContract = new ethers.Contract(
-      fujiConfig.TRADER_JOE.FACTORY_V2,
-      FACTORY_ABI,
+    this.v2Factory = new ethers.Contract(
+      fujiConfig.TRADER_JOE.FACTORY_V2_OLD,
+      V2_FACTORY_ABI,
       this.provider
     );
-    
+
+    // Keep LB addresses for future extensions (do not call getPair on LB factory)
+    this.lbRouterAddress = fujiConfig.TRADER_JOE.ROUTER_V2;
+    this.lbFactoryAddress = fujiConfig.TRADER_JOE.FACTORY_V2;
+
     console.log('✅ Trader Joe contracts initialized');
-    console.log('  Router:', fujiConfig.TRADER_JOE.ROUTER_V2);
-    console.log('  Factory:', fujiConfig.TRADER_JOE.FACTORY_V2);
+    console.log('  Router (legacy v2):', fujiConfig.TRADER_JOE.ROUTER_V2_OLD);
+    console.log('  Factory (legacy v2):', fujiConfig.TRADER_JOE.FACTORY_V2_OLD);
+    console.log('  LBRouter (v2.1):', this.lbRouterAddress);
+    console.log('  LBFactory (v2.1):', this.lbFactoryAddress);
   }
 
   /**
@@ -88,10 +91,10 @@ class TraderJoeService {
    */
   async getPairAddress(tokenA, tokenB) {
     try {
-      return await this.factoryContract.getPair(tokenA, tokenB);
+      return await this.v2Factory.getPair(tokenA, tokenB);
     } catch (error) {
-      console.error('Error fetching pair address:', error.message);
-      throw error;
+      console.warn(`⚠️ getPair (legacy v2) failed for ${tokenA} / ${tokenB}: ${error?.reason || error?.message}`);
+      return ethers.ZeroAddress;
     }
   }
 
@@ -149,42 +152,137 @@ class TraderJoeService {
    * @param {Array<string>} path - Token path [tokenIn, tokenOut]
    * @returns {Promise<Object>} Quote data
    */
+  // async getSwapQuote(amountIn, path) {
+  //   try {
+  //     console.log(`hi there`);
+  //     if (path.length < 2) {
+  //       throw new Error('Path must contain at least 2 tokens');
+  //     }
+  //     console.log(`Getting swap quote for ${amountIn} from ${path[0]} to ${path[1]}`);
+  //     // Get token info
+  //     const [tokenInInfo, tokenOutInfo] = await Promise.all([
+  //       this.getTokenInfo(path[0]),
+  //       this.getTokenInfo(path[1])
+  //     ]);
+  //     console.log(`Token In: ${tokenInInfo.symbol}, Token Out: ${tokenOutInfo.symbol}`);
+  //     // Convert amount to wei
+  //     const amountInWei = ethers.parseUnits(amountIn, tokenInInfo.decimals);
+
+  //     // Get amounts out
+  //     const amounts = await this.routerContract.getAmountsOut(amountInWei, path);
+  //     const amountOut = amounts[amounts.length - 1];
+
+  //     // Calculate price impact (simplified)
+  //     const amountOutFormatted = ethers.formatUnits(amountOut, tokenOutInfo.decimals);
+      
+  //     return {
+  //       tokenIn: tokenInInfo.symbol,
+  //       tokenOut: tokenOutInfo.symbol,
+  //       amountIn,
+  //       amountOut: amountOutFormatted,
+  //       path,
+  //       rate: Number(amountOutFormatted) / Number(amountIn),
+  //       minimumAmountOut: (Number(amountOutFormatted) * 0.99).toFixed(tokenOutInfo.decimals) // 1% slippage
+  //     };
+  //   } catch (error) {
+  //     console.error('Error getting swap quote:', error.message);
+  //     throw error;
+  //   }
+  // }
+
+
   async getSwapQuote(amountIn, path) {
     try {
-      if (path.length < 2) {
-        throw new Error('Path must contain at least 2 tokens');
+      if (!Array.isArray(path) || path.length < 2) {
+        throw new Error('Invalid path');
       }
 
-      // Get token info
+      const net = await this.provider.getNetwork();
+      if (Number(net.chainId) !== 43113) {
+        throw new Error(`Wrong chainId ${net.chainId}. Use Avalanche Fuji (43113).`);
+      }
+
+      // Normalize AVAX/native to WAVAX address
+      const normalizeToken = (t) => {
+        if (!t) return t;
+        const key = String(t).toLowerCase();
+        if (key === 'avax' || key === 'native' || key === ethers.ZeroAddress.toLowerCase()) return fujiConfig.TOKENS.WAVAX;
+        return t;
+      };
+      const normalizedPath = path.map(normalizeToken);
+
+      const tokenIn = normalizedPath[0];
+      const tokenOut = normalizedPath[normalizedPath.length - 1];
+
+      // Get token info for decimals/symbols
       const [tokenInInfo, tokenOutInfo] = await Promise.all([
-        this.getTokenInfo(path[0]),
-        this.getTokenInfo(path[path.length - 1])
+        this.getTokenInfo(tokenIn),
+        this.getTokenInfo(tokenOut)
       ]);
 
-      // Convert amount to wei
-      const amountInWei = ethers.parseUnits(amountIn, tokenInInfo.decimals);
+      // Candidate paths: direct and via WAVAX if neither end is WAVAX
+      const candidatePaths = [normalizedPath];
+      if (
+        tokenIn.toLowerCase() !== fujiConfig.TOKENS.WAVAX.toLowerCase() &&
+        tokenOut.toLowerCase() !== fujiConfig.TOKENS.WAVAX.toLowerCase()
+      ) {
+        candidatePaths.push([tokenIn, fujiConfig.TOKENS.WAVAX, tokenOut]);
+      }
 
-      // Get amounts out
-      const amounts = await this.routerContract.getAmountsOut(amountInWei, path);
-      const amountOut = amounts[amounts.length - 1];
+      const amountInWei = ethers.parseUnits(amountIn.toString(), tokenInInfo.decimals);
+      let bestQuote = null;
 
-      // Calculate price impact (simplified)
-      const amountOutFormatted = ethers.formatUnits(amountOut, tokenOutInfo.decimals);
-      
-      return {
-        tokenIn: tokenInInfo.symbol,
-        tokenOut: tokenOutInfo.symbol,
-        amountIn,
-        amountOut: amountOutFormatted,
-        path,
-        rate: Number(amountOutFormatted) / Number(amountIn),
-        minimumAmountOut: (Number(amountOutFormatted) * 0.99).toFixed(tokenOutInfo.decimals) // 1% slippage
-      };
+      for (const p of candidatePaths) {
+        try {
+          // Validate pair exists for each hop on legacy v2 factory
+          let valid = true;
+          for (let i = 0; i < p.length - 1; i++) {
+            const pair = await this.getPairAddress(p[i], p[i + 1]);
+            if (!pair || pair === ethers.ZeroAddress) {
+              console.warn(`No legacy v2 pair for ${p[i]} -> ${p[i + 1]} (path ${p.join(' -> ')})`);
+              valid = false;
+              break;
+            }
+          }
+          if (!valid) continue;
+
+          // Use legacy v2 router for getAmountsOut
+          const amounts = await this.v2Router.getAmountsOut(amountInWei, p);
+          const out = amounts[amounts.length - 1];
+          const outFormatted = ethers.formatUnits(out, tokenOutInfo.decimals);
+          console.log(`🔎 Quote (legacy v2) for path ${p.join(' -> ')}: in=${amountInWei.toString()} out=${out.toString()} (${outFormatted} ${tokenOutInfo.symbol})`);
+
+          if (!bestQuote || BigInt(out) > BigInt(bestQuote._rawOut)) {
+            bestQuote = {
+              tokenIn: tokenInInfo.symbol,
+              tokenOut: tokenOutInfo.symbol,
+              amountIn: amountIn.toString(),
+              amountOut: outFormatted,
+              expectedOutput: outFormatted,
+              path: p,
+              rate: Number(outFormatted) / Number(amountIn),
+              minimumAmountOut: (Number(outFormatted) * 0.99).toFixed(Math.min(tokenOutInfo.decimals, 8)),
+              minOutput: (Number(outFormatted) * 0.99).toFixed(Math.min(tokenOutInfo.decimals, 8)),
+              _rawOut: out.toString() // internal comparator
+            };
+          }
+        } catch (inner) {
+          console.warn(`Path attempt failed on legacy v2 for ${p.join(' -> ')}: ${inner?.reason || inner?.message}`);
+        }
+      }
+
+      if (!bestQuote) {
+        throw new Error('No valid quote found across candidate paths (legacy v2)');
+      }
+      // Remove internal field
+      delete bestQuote._rawOut;
+      return bestQuote;
     } catch (error) {
-      console.error('Error getting swap quote:', error.message);
+      console.error('❌ Error getting swap quote (legacy v2):', error.message);
       throw error;
     }
   }
+
 
   /**
    * Get all pairs (limited to avoid RPC limits)
@@ -193,70 +291,27 @@ class TraderJoeService {
    */
   async getAllPairs(limit = 10) {
     try {
-      const pairsLength = await this.factoryContract.allPairsLength();
-      const totalPairs = Number(pairsLength);
-      const fetchLimit = Math.min(limit, totalPairs);
+      const tokensMap = fujiConfig.TOKENS || {};
+      const tokenList = Object.values(tokensMap).filter(Boolean);
 
-      const pairPromises = [];
-      for (let i = 0; i < fetchLimit; i++) {
-        pairPromises.push(this.factoryContract.allPairs(i));
-      }
-
-      const pairAddresses = await Promise.all(pairPromises);
-
-      // Fetch info for each pair
-      const pairInfoPromises = pairAddresses.map(async (address) => {
-        try {
-          return await this.getPairInfo(address);
-        } catch (error) {
-          return null;
+      const pairs = [];
+      for (let i = 0; i < tokenList.length; i++) {
+        for (let j = i + 1; j < tokenList.length; j++) {
+          try {
+            const pairAddress = await this.getPairAddress(tokenList[i], tokenList[j]);
+            if (pairAddress && pairAddress !== ethers.ZeroAddress) {
+              const info = await this.getPairInfo(pairAddress);
+              pairs.push(info);
+              if (pairs.length >= limit) return pairs;
+            }
+          } catch (e) {
+            // skip
+          }
         }
-      });
-
-      const pairs = (await Promise.all(pairInfoPromises)).filter(p => p !== null);
+      }
       return pairs;
     } catch (error) {
-      console.error('Error fetching all pairs:', error.message);
-      return [];
-    }
-  }
-
-  /**
-   * Find best liquidity pools
-   * @returns {Promise<Array>} Top liquidity pools
-   */
-  async getTopLiquidityPools() {
-    const cacheKey = 'top_liquidity_pools';
-    const cached = cache.get(cacheKey);
-    if (cached) return cached;
-
-    try {
-      const pairs = await this.getAllPairs(20);
-      
-      // Calculate TVL (simplified: reserve0 * 2 assuming balanced pool)
-      const pairsWithTVL = pairs.map(pair => ({
-        ...pair,
-        estimatedTVL: Number(pair.token0.reserve) * 2 // Simplified TVL calculation
-      }));
-
-      // Sort by TVL
-      const topPools = pairsWithTVL
-        .sort((a, b) => b.estimatedTVL - a.estimatedTVL)
-        .slice(0, 10)
-        .map(pool => ({
-          pairAddress: pool.pairAddress,
-          token0Symbol: pool.token0.symbol,
-          token1Symbol: pool.token1.symbol,
-          token0Reserve: pool.token0.reserve,
-          token1Reserve: pool.token1.reserve,
-          price: pool.price.toFixed(6),
-          estimatedTVL: pool.estimatedTVL.toFixed(2)
-        }));
-
-      cache.set(cacheKey, topPools);
-      return topPools;
-    } catch (error) {
-      console.error('Error getting top liquidity pools:', error.message);
+      console.error('Error getting pairs:', error.message);
       return [];
     }
   }

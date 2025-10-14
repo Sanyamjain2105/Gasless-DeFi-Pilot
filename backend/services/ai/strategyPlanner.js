@@ -7,6 +7,7 @@
 const { GoogleGenerativeAI } = require('@google/generative-ai');
 const AaveService = require('../dataPipelines/aaveService');
 const TraderJoeService = require('../dataPipelines/traderJoeService');
+const fujiConfig = require('../../config/avalanche-fuji');
 const NansenService = require('../dataPipelines/nansenService');
 const CoinGeckoService = require('../dataPipelines/coinGeckoService');
 const PortfolioService = require('../dataPipelines/portfolioService');
@@ -109,9 +110,15 @@ class StrategyPlanner {
     
     // Generate strategy with AI
     const prompt = this.buildYieldFarmingPrompt(marketContext, intent);
-    const result = await this.model.generateContent(prompt);
-    const response = await result.response;
-    const strategyJSON = this.extractJSON(response.text());
+    const yieldFallback = {
+      title: 'Yield Farming Strategy',
+      description: 'Supply a stablecoin to Aave V3 for low-risk yield.',
+      selectedPool: marketContext.availablePools?.[0] || { asset: 'USDC', supplyAPY: 3, reason: 'Default low-risk' },
+      expectedAPY: marketContext.availablePools?.[0]?.supplyAPY || 3,
+      estimatedGas: '$3-5',
+      reasoning: 'Fallback plan due to AI service unavailability'
+    };
+    const { data: strategyJSON, aiFallbackUsed } = await this.safeGenerateJSON(prompt, yieldFallback, 'yield_farming');
     
     // Build action sequence
     const actions = this.buildYieldFarmingActions(strategyJSON, intent);
@@ -128,7 +135,8 @@ class StrategyPlanner {
         targetPool: strategyJSON.selectedPool,
         expectedAPY: strategyJSON.expectedAPY,
         estimatedGasCost: strategyJSON.estimatedGas || '$2-5',
-        timeHorizon: intent.preferences.timeHorizon || 'long'
+        timeHorizon: intent.preferences.timeHorizon || 'long',
+        aiFallbackUsed: !!aiFallbackUsed
       },
       actions,
       riskScore,
@@ -181,9 +189,14 @@ class StrategyPlanner {
     
     // Generate strategy with AI
     const prompt = this.buildCopyTradingPrompt(context, intent);
-    const result = await this.model.generateContent(prompt);
-    const response = await result.response;
-    const strategyJSON = this.extractJSON(response.text());
+    const copyFallback = {
+      title: 'Copy Trading Strategy',
+      description: 'Mirror trades from a top wallet with conservative sizing.',
+      tradesToCopy: [],
+      expectedReturns: 'Varies with market conditions',
+      riskWarnings: ['Timing risk', 'Slippage risk']
+    };
+    const { data: strategyJSON, aiFallbackUsed } = await this.safeGenerateJSON(prompt, copyFallback, 'copy_trading');
     
     // Build action sequence
     const actions = this.buildCopyTradingActions(strategyJSON, intent);
@@ -198,7 +211,8 @@ class StrategyPlanner {
         description: strategyJSON.description,
         targetWallet: targetWallet.address,
         walletScore: walletAnalysis.score,
-        tradesToCopy: strategyJSON.tradesToCopy || []
+        tradesToCopy: strategyJSON.tradesToCopy || [],
+        aiFallbackUsed: !!aiFallbackUsed
       },
       actions,
       riskScore,
@@ -235,9 +249,12 @@ class StrategyPlanner {
     
     // Generate strategy with AI
     const prompt = this.buildRebalancingPrompt(context, intent);
-    const result = await this.model.generateContent(prompt);
-    const response = await result.response;
-    const strategyJSON = this.extractJSON(response.text());
+    const rebalanceFallback = {
+      title: 'Portfolio Rebalancing',
+      description: 'Shift a small portion into stablecoins to reduce volatility.',
+      swapsRequired: []
+    };
+    const { data: strategyJSON, aiFallbackUsed } = await this.safeGenerateJSON(prompt, rebalanceFallback, 'portfolio_rebalancing');
     
     // Build action sequence
     const actions = this.buildRebalancingActions(strategyJSON, intent);
@@ -251,7 +268,8 @@ class StrategyPlanner {
         title: strategyJSON.title || 'Portfolio Rebalancing',
         description: strategyJSON.description,
         targetAllocation: intent.preferences.targetAllocation,
-        swapsRequired: strategyJSON.swapsRequired || []
+        swapsRequired: strategyJSON.swapsRequired || [],
+        aiFallbackUsed: !!aiFallbackUsed
       },
       actions,
       riskScore,
@@ -266,23 +284,33 @@ class StrategyPlanner {
    * Generate Swap Strategy
    */
   async generateSwapStrategy(intent, userAddress) {
-    console.log('📊 Calculating swap route...');
-    
-    // Get swap quote from Trader Joe
-    const tokenAddresses = {
-      AVAX: '0xd00ae08403B9bbb9124bB305C09058E32C39A48c',
-      WAVAX: '0xd00ae08403B9bbb9124bB305C09058E32C39A48c',
-      USDC: '0x5425890298aed601595a70AB815c96711a31Bc65'
+    console.log(`🧭 Parsed intent: ${JSON.stringify(intent)}`);
+    console.log('📊 Calculating swap route on Fuji...');
+
+    // Map symbols to Fuji addresses, normalize AVAX -> WAVAX
+    const mapSymbol = (sym) => {
+      const S = (sym || '').toString().toUpperCase();
+      if (S === 'AVAX') return fujiConfig.TOKENS.WAVAX;
+      if (fujiConfig.TOKENS[S]) return fujiConfig.TOKENS[S];
+      return fujiConfig.TOKENS.USDC; // safe default
     };
-    
-    const fromToken = tokenAddresses[intent.tokenSymbol] || tokenAddresses.WAVAX;
-    const toToken = tokenAddresses[intent.preferences.targetToken] || tokenAddresses.USDC;
-    
+
+    const fromToken = mapSymbol(intent.tokenSymbol);
+    const toToken = mapSymbol(intent.preferences?.targetToken || 'USDC');
+
+    console.log(`🔗 From token address: ${fromToken}`);
+    console.log(`🔗 To token address:   ${toToken}`);
+
     // Get quote - convert amount to string for ethers.js
-    const quote = await traderJoeService.getSwapQuote(
-      intent.amount.toString(),
-      [fromToken, toToken]
-    );
+    const amountStr = (intent.amount ?? '0.1').toString();
+    let quote;
+    try {
+      quote = await traderJoeService.getSwapQuote(amountStr, [fromToken, toToken]);
+      console.log(`✅ Quote: ${amountStr} ${intent.tokenSymbol} -> ${quote.amountOut} ${intent.preferences?.targetToken || 'USDC'}`);
+    } catch (e) {
+      console.error(`❌ Quote failed for ${intent.tokenSymbol}->${intent.preferences?.targetToken}: ${e.message}`);
+      throw new Error(`Failed to quote swap on Fuji: ${e.message}`);
+    }
     
     // Build context
     const context = {
@@ -295,12 +323,16 @@ class StrategyPlanner {
     
     // Generate strategy with AI
     const prompt = this.buildSwapPrompt(context, intent);
-    const result = await this.model.generateContent(prompt);
-    const response = await result.response;
-    const strategyJSON = this.extractJSON(response.text());
+    const swapFallback = {
+      title: 'Token Swap',
+      description: `Swap ${intent.amount} ${intent.tokenSymbol} to ${intent.preferences?.targetToken} on Trader Joe (legacy v2).`,
+      priceImpact: 'Low',
+      warnings: []
+    };
+    const { data: strategyJSON, aiFallbackUsed } = await this.safeGenerateJSON(prompt, swapFallback, 'swap');
     
     // Build action sequence
-    const actions = this.buildSwapActions(strategyJSON, intent, quote);
+  const actions = this.buildSwapActions(strategyJSON, intent, quote);
     
     const riskScore = 25; // Swaps are typically low risk
     
@@ -313,14 +345,15 @@ class StrategyPlanner {
         fromToken: intent.tokenSymbol,
         toToken: intent.preferences.targetToken,
         amount: intent.amount,
-        expectedOutput: quote.expectedOutput,
-        priceImpact: strategyJSON.priceImpact || 'Low'
+        expectedOutput: quote.amountOut,
+        priceImpact: strategyJSON.priceImpact || 'Low',
+        aiFallbackUsed: !!aiFallbackUsed
       },
       actions,
       riskScore,
       riskLevel: this.getRiskLevel(riskScore),
       marketData: {
-        currentPrice: quote.price,
+        currentPrice: quote.rate,
         liquidityAvailable: 'Sufficient'
       }
     };
@@ -660,6 +693,29 @@ Return ONLY the JSON object.`;
     }
   }
 
+  // Safely call Gemini with retries and a fallback JSON; returns { data, aiFallbackUsed }
+  async safeGenerateJSON(prompt, fallbackObject, label = 'ai') {
+    const maxAttempts = 3;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        const result = await this.model.generateContent(prompt);
+        const response = await result.response;
+        return { data: this.extractJSON(response.text()), aiFallbackUsed: false };
+      } catch (error) {
+        const status = error?.status || error?.code || 'unknown';
+        const statusText = error?.statusText || '';
+        console.warn(`⚠️ Gemini error (${label}) attempt ${attempt}/${maxAttempts}: ${status} ${statusText} ${error?.message}`);
+        if (attempt === maxAttempts) {
+          console.warn(`↩️ Using fallback JSON for ${label} after ${maxAttempts} failed attempts.`);
+          return { data: fallbackObject, aiFallbackUsed: true };
+        }
+        const delayMs = 500 * Math.pow(2, attempt - 1);
+        await new Promise((res) => setTimeout(res, delayMs));
+      }
+    }
+    return { data: fallbackObject, aiFallbackUsed: true };
+  }
+
   /**
    * Check feasibility of intent
    * Quick validation without full strategy generation
@@ -723,13 +779,20 @@ Return JSON only:
 }
 \`\`\``;
 
-      const result = await this.model.generateContent(prompt);
-      const response = await result.response;
-      const analysis = this.extractJSON(response.text());
+      const analyzeFallback = {
+        riskScore: 40,
+        riskLevel: 'Moderate',
+        vulnerabilities: ['AI service unavailable; generic analysis used'],
+        optimizations: [],
+        protocolRatings: {},
+        marketImpact: 'Neutral',
+        recommendation: 'proceed'
+      };
+  const { data: analysis, aiFallbackUsed } = await this.safeGenerateJSON(prompt, analyzeFallback, 'analyze_strategy');
 
       return {
         success: true,
-        analysis,
+  analysis: { ...analysis, aiFallbackUsed: !!aiFallbackUsed },
         originalStrategy: strategy
       };
     } catch (error) {
